@@ -14,12 +14,15 @@ export default function FileDetail({ params }: { params: { id: string } }) {
   const [file, setFile] = useState<UploadedHeartRateFile | null>(null);
 
   useEffect(() => {
-    const f = getFileById(params.id);
-    if (!f) {
-      router.push('/');
-    } else {
-      setFile(f);
-    }
+    const load = async () => {
+      const f = await getFileById(params.id);
+      if (!f) {
+        router.push('/');
+      } else {
+        setFile(f);
+      }
+    };
+    load();
   }, [params.id, router]);
 
   if (!file) {

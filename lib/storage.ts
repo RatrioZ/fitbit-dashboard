@@ -1,40 +1,113 @@
 import { UploadedHeartRateFile } from '../types';
 
-const STORAGE_KEY = 'fitbit_heartrate_files';
+const DB_NAME = 'FitbitDashboardDB';
+const STORE_NAME = 'heartrate_files';
+const DB_VERSION = 1;
 
-export function getFilesFromStorage(): UploadedHeartRateFile[] {
-  if (typeof window === 'undefined') return [];
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) return [];
+export function openDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      return reject(new Error('IndexedDB not available on server'));
+    }
+
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+    request.onupgradeneeded = (event) => {
+      const db = (event.target as IDBOpenDBRequest).result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+    };
+
+    request.onsuccess = (event) => resolve((event.target as IDBOpenDBRequest).result);
+    request.onerror = (event) => {
+      console.error('Database error: ', (event.target as IDBOpenDBRequest).error);
+      reject((event.target as IDBOpenDBRequest).error);
+    };
+  });
+}
+
+export async function migrateLocalStorage(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const oldKey = 'fitbit_heartrate_files';
+  const stored = localStorage.getItem(oldKey);
+  
+  if (stored) {
+    try {
+      const parsed: UploadedHeartRateFile[] = JSON.parse(stored);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        for (const file of parsed) {
+          await saveFileToStorage(file);
+        }
+      }
+      localStorage.removeItem(oldKey);
+      console.log('Migratie van localStorage naar IndexedDB was succesvol.');
+    } catch (e) {
+      console.error('Kon oude localStorage bestanden niet migreren.', e);
+    }
+  }
+}
+
+export async function getFilesFromStorage(): Promise<UploadedHeartRateFile[]> {
   try {
-    return JSON.parse(stored);
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction([STORE_NAME], 'readonly');
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
   } catch (e) {
-    console.error('Kon lokale opslag niet uitlezen.', e);
+    console.error('getFilesFromStorage error:', e);
     return [];
   }
 }
 
-export function saveFileToStorage(file: UploadedHeartRateFile): void {
-  if (typeof window === 'undefined') return;
-  const files = getFilesFromStorage();
-  // Filter existing by filename/date to prevent duplicates
-  const existingIndex = files.findIndex(f => f.originalFileName === file.originalFileName && f.fileDate === file.fileDate);
-  if (existingIndex > -1) {
-    files[existingIndex] = file;
-  } else {
-    files.push(file);
+export async function saveFileToStorage(file: UploadedHeartRateFile): Promise<void> {
+  const db = await openDB();
+  const existingFiles = await getFilesFromStorage();
+  const duplicate = existingFiles.find(
+    (f) => f.originalFileName === file.originalFileName && f.fileDate === file.fileDate
+  );
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    
+    if (duplicate && duplicate.id !== file.id) {
+        store.delete(duplicate.id);
+    }
+    
+    const request = store.put(file);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function deleteFileFromStorage(id: string): Promise<void> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.delete(id);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function getFileById(id: string): Promise<UploadedHeartRateFile | null> {
+  try {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction([STORE_NAME], 'readonly');
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.get(id);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+  } catch (e) {
+    console.error('getFileById error:', e);
+    return null;
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(files));
-}
-
-export function deleteFileFromStorage(id: string): void {
-  if (typeof window === 'undefined') return;
-  const files = getFilesFromStorage();
-  const newFiles = files.filter(f => f.id !== id);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(newFiles));
-}
-
-export function getFileById(id: string): UploadedHeartRateFile | null {
-  const files = getFilesFromStorage();
-  return files.find(f => f.id === id) || null;
 }

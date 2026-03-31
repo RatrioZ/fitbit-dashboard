@@ -22,7 +22,7 @@ export default function UploadZone({ onUploadComplete }: { onUploadComplete: () 
     setError(null);
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const json = JSON.parse(event.target?.result as string);
         const dateFromFilename = extractDateFromFilename(file.name);
@@ -37,10 +37,10 @@ export default function UploadZone({ onUploadComplete }: { onUploadComplete: () 
           stats: parsed.stats
         };
 
-        saveFileToStorage(newFile);
+        await saveFileToStorage(newFile);
         onUploadComplete();
-      } catch (err: any) {
-        setError(err.message || 'Kon bestand niet verwerken.');
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Kon bestand niet verwerken.');
       } finally {
         setLoading(false);
       }

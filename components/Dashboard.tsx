@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { UploadedHeartRateFile } from '../types';
-import { getFilesFromStorage, deleteFileFromStorage } from '../lib/storage';
+import { getFilesFromStorage, deleteFileFromStorage, migrateLocalStorage } from '../lib/storage';
 import Link from 'next/link';
 import UploadZone from './UploadZone';
 import { format } from 'date-fns';
@@ -10,20 +10,32 @@ import { nl } from 'date-fns/locale';
 
 export default function Dashboard() {
   const [files, setFiles] = useState<UploadedHeartRateFile[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const loadFiles = () => {
-    const storedUrls = getFilesFromStorage();
-    setFiles(storedUrls.sort((a, b) => b.uploadTime - a.uploadTime));
+  const loadFiles = async () => {
+    setLoading(true);
+    try {
+      const storedUrls = await getFilesFromStorage();
+      setFiles(storedUrls.sort((a, b) => b.uploadTime - a.uploadTime));
+    } catch (error) {
+      console.error('Files konden niet worden ingeladen:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    loadFiles();
+    const init = async () => {
+      await migrateLocalStorage();
+      await loadFiles();
+    };
+    init();
   }, []);
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (window.confirm('Verwijderen?')) {
-      deleteFileFromStorage(id);
-      loadFiles();
+      await deleteFileFromStorage(id);
+      await loadFiles();
     }
   };
 
@@ -40,7 +52,9 @@ export default function Dashboard() {
 
       <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-100">
         <h2 className="text-xl font-semibold mb-6 text-gray-800">Geüploade bestanden</h2>
-        {files.length === 0 ? (
+        {loading ? (
+          <div className="text-center py-10 text-gray-400">Bestanden laden...</div>
+        ) : files.length === 0 ? (
           <div className="text-center py-10 bg-gray-50 rounded-lg border border-dashed text-gray-500">
             Nog geen bestanden geüpload. Upload er één in het formulier hierboven.
           </div>
